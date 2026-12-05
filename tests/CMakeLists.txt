@@ -1,0 +1,71 @@
+add_executable(binlab_foundation_tests foundation_tests.cpp)
+target_link_libraries(binlab_foundation_tests PRIVATE BinLab::Core)
+binlab_warnings(binlab_foundation_tests)
+add_test(NAME foundation COMMAND binlab_foundation_tests)
+add_test(NAME cli_entry COMMAND binlab)
+set_tests_properties(cli_entry PROPERTIES PASS_REGULAR_EXPRESSION "BinLab 0\\.1\\.0")
+
+foreach(part IN ITEMS input memory analyzer)
+    add_executable(binlab_${part}_tests ${part}_tests.cpp)
+    target_link_libraries(binlab_${part}_tests PRIVATE BinLab::Core Threads::Threads)
+    target_include_directories(binlab_${part}_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    binlab_warnings(binlab_${part}_tests)
+endforeach()
+add_test(NAME phase2_input COMMAND binlab_input_tests "${CMAKE_CURRENT_BINARY_DIR}/input-fixtures")
+add_test(NAME phase3_memory COMMAND binlab_memory_tests)
+add_test(NAME phase4_analyzer COMMAND binlab_analyzer_tests)
+add_test(NAME phase2_4_integration COMMAND binlab_analyzer_tests integration)
+set_tests_properties(phase2_input phase3_memory phase4_analyzer phase2_4_integration
+    PROPERTIES LABELS "phases_2_4" TIMEOUT 30)
+
+add_executable(binlab_stdin_probe stdin_probe.cpp)
+target_link_libraries(binlab_stdin_probe PRIVATE BinLab::Core Threads::Threads)
+binlab_warnings(binlab_stdin_probe)
+function(binlab_stdin_test name kind format expected_exit expected_output)
+    add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}"
+        "-DPROBE=$<TARGET_FILE:binlab_stdin_probe>" "-DKIND=${kind}" "-DFORMAT=${format}"
+        "-DFIXTURE=${CMAKE_CURRENT_BINARY_DIR}/${name}.bin"
+        "-DEXPECTED_EXIT=${expected_exit}" "-DEXPECTED_OUTPUT=${expected_output}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/stdin_test.cmake")
+    set_tests_properties(${name} PROPERTIES LABELS "phases_2_4" TIMEOUT 20)
+endfunction()
+binlab_stdin_test(phase2_stdin_binary binary binary 0 "000a0d1aff41")
+binlab_stdin_test(phase2_stdin_hex hex hex 0 "000a0d1aff41")
+binlab_stdin_test(phase2_stdin_base64 base64 base64 0 "000a0d1aff41")
+binlab_stdin_test(phase2_stdin_empty empty binary 2 "EmptyInput")
+binlab_stdin_test(phase2_stdin_white white hex 2 "EmptyInput")
+binlab_stdin_test(phase2_stdin_invalid invalid base64 3 "DecodeFailed")
+add_test(NAME phase2_stdin_cancel COMMAND binlab_stdin_probe cancel)
+add_test(NAME phase2_stdin_blocked_cancel COMMAND binlab_stdin_probe blocked-cancel)
+set_tests_properties(phase2_stdin_cancel phase2_stdin_blocked_cancel
+    PROPERTIES LABELS "phases_2_4" TIMEOUT 10)
+
+# A separate translation unit per public header prevents transitive include
+# order from hiding missing includes. Built by default alongside runtime tests.
+file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/binlab/*.hpp")
+set(header_sources)
+foreach(header IN LISTS public_headers)
+    file(RELATIVE_PATH relative_header "${PROJECT_SOURCE_DIR}/include" "${header}")
+    string(MAKE_C_IDENTIFIER "${relative_header}" header_id)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${header_id}.cpp")
+    file(WRITE "${source}" "#include <${relative_header}>\n")
+    list(APPEND header_sources "${source}")
+endforeach()
+add_library(binlab_header_checks OBJECT ${header_sources})
+target_link_libraries(binlab_header_checks PRIVATE BinLab::Core)
+binlab_warnings(binlab_header_checks)
+
+# Internal memory/analyzer interfaces also need self-contained includes.
+file(GLOB_RECURSE internal_headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.hpp")
+set(internal_header_sources)
+foreach(header IN LISTS internal_headers)
+    file(RELATIVE_PATH relative_header "${PROJECT_SOURCE_DIR}/src" "${header}")
+    string(MAKE_C_IDENTIFIER "${relative_header}" header_id)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/internal_headers/${header_id}.cpp")
+    file(WRITE "${source}" "#include <${relative_header}>\n")
+    list(APPEND internal_header_sources "${source}")
+endforeach()
+add_library(binlab_internal_header_checks OBJECT ${internal_header_sources})
+target_include_directories(binlab_internal_header_checks PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(binlab_internal_header_checks PRIVATE BinLab::Core)
+binlab_warnings(binlab_internal_header_checks)
