@@ -1,0 +1,8 @@
+**
+!docker/
+!docker/*.Dockerfile
+!scripts/
+!scripts/setup-gcc.sh
+!scripts/linux-deps.env
+!scripts/prepare-linux-deps.sh
+!scripts/prepare-linux-runtime.sh

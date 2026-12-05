@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <binlab/error.hpp>
+#include <binlab/input/types.hpp>
 
 namespace binlab {
 
@@ -59,5 +60,54 @@ struct ResultTableDescriptor {
 // Analyzer result status only; not a TaskStatus or an execution state machine.
 // Confirmed result vocabulary, independent of future TaskStatus decisions.
 enum class AnalysisStatus { Success, Partial, Failed, Skipped, Cancelled };
+
+// CompletedWithErrors remains undecided: Completed + has_analyzer_errors
+// expresses isolated analyzer failures without freezing another task status.
+enum class TaskStatus { Created, Preparing, Running, Finalizing, Completed, Failed, Cancelled };
+enum class AnalyzerPhase { Pending, Initializing, Running, Finalizing, Finished };
+
+struct AnalyzerProgress {
+    std::string id;
+    AnalyzerPhase phase{AnalyzerPhase::Pending};
+    // Fully acknowledged events. A failed event's internal prefix is unknown
+    // to the coordinator and is not added to this counter.
+    std::uint64_t processed_bytes{0};
+    std::optional<AnalysisStatus> result_status;
+};
+
+struct TaskSnapshot {
+    TaskStatus status{TaskStatus::Created};
+    SourceInfo source;
+    std::uint64_t raw_bytes{0};
+    std::uint64_t decoded_bytes{0};
+    // Accepted by the dispatcher, not a sum over analyzers or a claim that
+    // every worker has processed these bytes. See per-analyzer progress.
+    std::uint64_t dispatched_bytes{0};
+    std::vector<AnalyzerProgress> analyzers;
+};
+
+struct AnalyzerSummary {
+    std::string id;
+    std::string name;
+    AnalysisStatus status{AnalysisStatus::Skipped};
+    std::uint64_t processed_bytes{0};
+    std::optional<Error> error;
+};
+
+struct TaskReport {
+    TaskStatus status{TaskStatus::Created};
+    SourceInfo source;
+    InputFormat format{InputFormat::Binary};
+    std::uint64_t raw_bytes{0};
+    std::uint64_t decoded_bytes{0};
+    bool has_analyzer_errors{false};
+    // Temporary committed segments exist inside the live task. This does not
+    // mean a final user-visible JSON file has been exported.
+    bool results_available{false};
+    std::optional<Error> error;
+    std::vector<AnalyzerSummary> analyzers;
+    std::vector<Diagnostic> diagnostics;
+    std::uint64_t dropped_diagnostics{0};
+};
 
 } // namespace binlab

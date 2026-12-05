@@ -8,7 +8,8 @@
 
 namespace binlab {
 
-// Finalize-only dependency. No writer implementation/transactions in stage 4.
+// Finalize-only dependency. Transaction control remains an Engine capability;
+// an analyzer receives only this restricted interface.
 class AnalyzerResultWriter {
 public:
     virtual ~AnalyzerResultWriter() = default;

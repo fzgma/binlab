@@ -19,6 +19,11 @@ struct InputReadSummary {
     std::uint64_t decoded_bytes{0};
 };
 
+struct InputReadProgress {
+    std::uint64_t raw_bytes{0};
+    std::uint64_t decoded_bytes{0};
+};
+
 using DataConsumer = std::function<std::expected<void, Error>(const DataEvent&)>;
 
 // Single-use, synchronous input chain. Takes exclusive source ownership and
@@ -37,6 +42,8 @@ public:
     [[nodiscard]] std::expected<InputReadSummary, Error> read(const DataConsumer& consumer);
     // Thread-safe, idempotent; reader must remain alive until read/cancel return.
     void cancel() noexcept;
+    // Approximate concurrent counters; totals are authoritative in read().
+    [[nodiscard]] InputReadProgress progress() const noexcept;
 
 private:
     std::unique_ptr<ByteSource> source_;
@@ -45,6 +52,8 @@ private:
     std::pmr::memory_resource* resource_;
     std::atomic<bool> cancelled_{false};
     bool used_{false};
+    std::atomic<std::uint64_t> raw_bytes_{0};
+    std::atomic<std::uint64_t> decoded_bytes_{0};
 };
 
 } // namespace binlab

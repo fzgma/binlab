@@ -156,7 +156,7 @@ void empty_input() {
     for (const auto format : {binlab::InputFormat::Hex, binlab::InputFormat::Base64}) {
         const auto result = decode(" \t\r\n"sv, format, 1);
         CHECK(!result && result.error().code == binlab::ErrorCode::EmptyInput);
-        CHECK(result.error().message == "Decoded input is empty");
+        CHECK(result.error().message == "解码后的输入为空");
     }
     CHECK(decode(" \t\r\n"sv, binlab::InputFormat::Binary, 1));
 }

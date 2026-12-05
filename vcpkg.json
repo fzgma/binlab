@@ -1,0 +1,12 @@
+{
+  "name": "binlab",
+  "version-semver": "0.1.0",
+  "description": "Streaming binary analysis core and command-line application",
+  "dependencies": ["cli11", "tomlplusplus", "boost-json", "boost-math", "zlib", "zstd", "xxhash"],
+  "features": {
+    "tests": {
+      "description": "Build dependency and core tests with Catch2 v3",
+      "dependencies": ["catch2"]
+    }
+  }
+}

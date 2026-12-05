@@ -19,7 +19,7 @@ std::expected<ReadResult, Error> MemorySource::read(std::span<std::byte> buffer)
         return std::unexpected(detail::cancelled_error());
     }
     if (buffer.empty()) {
-        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "Empty read buffer"));
+        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "读取缓冲区为空"));
     }
     const auto count = std::min(buffer.size(), bytes_.size() - position_);
     if (count != 0) {

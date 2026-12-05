@@ -25,6 +25,7 @@ class AnalyzerRegistry {
 public:
     [[nodiscard]] std::expected<void, Error> add(AnalyzerDescriptor descriptor, AnalyzerFactory factory);
     void seal();
+    [[nodiscard]] bool is_sealed() const;
     [[nodiscard]] std::vector<AnalyzerDescriptor> descriptors() const;
     [[nodiscard]] std::optional<AnalyzerDescriptor> find(std::string_view id) const;
     [[nodiscard]] std::expected<std::unique_ptr<Analyzer>, Error> create(std::string_view id) const;

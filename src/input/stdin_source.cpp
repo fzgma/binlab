@@ -57,7 +57,7 @@ private:
 
 Error stdin_error(DWORD code) {
     return detail::input_error(ErrorCode::ReadFailed,
-        "Standard input failed: " + std::error_code(static_cast<int>(code), std::system_category()).message());
+        "标准输入读取失败：" + std::error_code(static_cast<int>(code), std::system_category()).message());
 }
 #else
 class NativeDescriptor {
@@ -76,7 +76,7 @@ public:
 
 Error stdin_error(int code) {
     return detail::input_error(ErrorCode::ReadFailed,
-        "Standard input failed: " + std::error_code(code, std::generic_category()).message());
+        "标准输入读取失败：" + std::error_code(code, std::generic_category()).message());
 }
 #endif
 
@@ -105,7 +105,7 @@ std::expected<std::unique_ptr<StdinSource>, Error> StdinSource::open() {
 #ifdef _WIN32
     const HANDLE standard_input = GetStdHandle(STD_INPUT_HANDLE);
     if (standard_input == nullptr || standard_input == INVALID_HANDLE_VALUE) {
-        return std::unexpected(detail::input_error(ErrorCode::ReadFailed, "Standard input is unavailable"));
+        return std::unexpected(detail::input_error(ErrorCode::ReadFailed, "标准输入不可用"));
     }
     HANDLE duplicate = nullptr;
     if (!DuplicateHandle(GetCurrentProcess(), standard_input, GetCurrentProcess(),
@@ -116,7 +116,7 @@ std::expected<std::unique_ptr<StdinSource>, Error> StdinSource::open() {
     impl->input_type = GetFileType(duplicate);
     if (impl->input_type != FILE_TYPE_DISK && impl->input_type != FILE_TYPE_PIPE &&
         impl->input_type != FILE_TYPE_CHAR) {
-        return std::unexpected(detail::input_error(ErrorCode::ReadFailed, "Unsupported standard input handle"));
+        return std::unexpected(detail::input_error(ErrorCode::ReadFailed, "不支持此标准输入句柄类型"));
     }
     DWORD console_mode = 0;
     impl->is_console = GetConsoleMode(duplicate, &console_mode) != FALSE;
@@ -138,7 +138,7 @@ std::expected<ReadResult, Error> StdinSource::read(std::span<std::byte> buffer) 
         return std::unexpected(detail::cancelled_error());
     }
     if (buffer.empty()) {
-        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "Empty read buffer"));
+        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "读取缓冲区为空"));
     }
     if (impl_->eof) {
         return ReadResult{0, true};

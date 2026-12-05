@@ -1,44 +1,34 @@
 add_executable(binlab_foundation_tests foundation_tests.cpp)
 target_link_libraries(binlab_foundation_tests PRIVATE BinLab::Core)
 binlab_warnings(binlab_foundation_tests)
-add_test(NAME foundation COMMAND binlab_foundation_tests)
-add_test(NAME cli_entry COMMAND binlab)
-set_tests_properties(cli_entry PROPERTIES PASS_REGULAR_EXPRESSION "BinLab 0\\.1\\.0")
 
-foreach(part IN ITEMS input memory analyzer)
+foreach(part IN ITEMS input memory analyzer result_pipeline configuration)
     add_executable(binlab_${part}_tests ${part}_tests.cpp)
     target_link_libraries(binlab_${part}_tests PRIVATE BinLab::Core Threads::Threads)
     target_include_directories(binlab_${part}_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
     binlab_warnings(binlab_${part}_tests)
 endforeach()
-add_test(NAME phase2_input COMMAND binlab_input_tests "${CMAKE_CURRENT_BINARY_DIR}/input-fixtures")
-add_test(NAME phase3_memory COMMAND binlab_memory_tests)
-add_test(NAME phase4_analyzer COMMAND binlab_analyzer_tests)
-add_test(NAME phase2_4_integration COMMAND binlab_analyzer_tests integration)
-set_tests_properties(phase2_input phase3_memory phase4_analyzer phase2_4_integration
-    PROPERTIES LABELS "phases_2_4" TIMEOUT 30)
-
+target_link_libraries(binlab_result_pipeline_tests PRIVATE BinLab::DepBoostJSON)
+add_executable(binlab_cli_cancel_tests cli_cancel_tests.cpp)
+target_link_libraries(binlab_cli_cancel_tests PRIVATE Threads::Threads)
+target_compile_features(binlab_cli_cancel_tests PRIVATE cxx_std_23)
+binlab_warnings(binlab_cli_cancel_tests)
 add_executable(binlab_stdin_probe stdin_probe.cpp)
 target_link_libraries(binlab_stdin_probe PRIVATE BinLab::Core Threads::Threads)
 binlab_warnings(binlab_stdin_probe)
-function(binlab_stdin_test name kind format expected_exit expected_output)
-    add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}"
-        "-DPROBE=$<TARGET_FILE:binlab_stdin_probe>" "-DKIND=${kind}" "-DFORMAT=${format}"
-        "-DFIXTURE=${CMAKE_CURRENT_BINARY_DIR}/${name}.bin"
-        "-DEXPECTED_EXIT=${expected_exit}" "-DEXPECTED_OUTPUT=${expected_output}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/stdin_test.cmake")
-    set_tests_properties(${name} PROPERTIES LABELS "phases_2_4" TIMEOUT 20)
-endfunction()
-binlab_stdin_test(phase2_stdin_binary binary binary 0 "000a0d1aff41")
-binlab_stdin_test(phase2_stdin_hex hex hex 0 "000a0d1aff41")
-binlab_stdin_test(phase2_stdin_base64 base64 base64 0 "000a0d1aff41")
-binlab_stdin_test(phase2_stdin_empty empty binary 2 "EmptyInput")
-binlab_stdin_test(phase2_stdin_white white hex 2 "EmptyInput")
-binlab_stdin_test(phase2_stdin_invalid invalid base64 3 "DecodeFailed")
-add_test(NAME phase2_stdin_cancel COMMAND binlab_stdin_probe cancel)
-add_test(NAME phase2_stdin_blocked_cancel COMMAND binlab_stdin_probe blocked-cancel)
-set_tests_properties(phase2_stdin_cancel phase2_stdin_blocked_cancel
-    PROPERTIES LABELS "phases_2_4" TIMEOUT 10)
+
+add_executable(binlab_dependency_tests dependency_tests.cpp)
+target_link_libraries(binlab_dependency_tests PRIVATE BinLab::Core Catch2::Catch2WithMain BinLab::DepCLI11
+    BinLab::DepTomlPlusPlus BinLab::DepBoostJSON BinLab::DepBoostMath BinLab::DepZLIB BinLab::DepZstd BinLab::DepXXHash)
+binlab_warnings(binlab_dependency_tests)
+
+set(BINLAB_TEST_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+include("${CMAKE_CURRENT_SOURCE_DIR}/RegisterTests.cmake")
+binlab_register_tests()
+
+# Relocatable CI packages use these exact executables and the shared registry.
+file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/ci-programs-$<CONFIG>.txt" CONTENT
+    "$<TARGET_FILE:binlab>\n$<TARGET_FILE:binlab_foundation_tests>\n$<TARGET_FILE:binlab_input_tests>\n$<TARGET_FILE:binlab_memory_tests>\n$<TARGET_FILE:binlab_analyzer_tests>\n$<TARGET_FILE:binlab_result_pipeline_tests>\n$<TARGET_FILE:binlab_configuration_tests>\n$<TARGET_FILE:binlab_cli_cancel_tests>\n$<TARGET_FILE:binlab_stdin_probe>\n$<TARGET_FILE:binlab_dependency_tests>\n")
 
 # A separate translation unit per public header prevents transitive include
 # order from hiding missing includes. Built by default alongside runtime tests.
@@ -67,5 +57,5 @@ foreach(header IN LISTS internal_headers)
 endforeach()
 add_library(binlab_internal_header_checks OBJECT ${internal_header_sources})
 target_include_directories(binlab_internal_header_checks PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(binlab_internal_header_checks PRIVATE BinLab::Core)
+target_link_libraries(binlab_internal_header_checks PRIVATE BinLab::Core BinLab::DepBoostJSON)
 binlab_warnings(binlab_internal_header_checks)

@@ -74,7 +74,7 @@ std::expected<void, Error> apply_cgroup_limits(SystemMemoryInfo& info) {
     std::ifstream membership("/proc/self/cgroup");
     std::ifstream mounts("/proc/self/mountinfo");
     if (!membership || !mounts) {
-        return std::unexpected(system_error("Cannot inspect Linux cgroup membership/mounts"));
+        return std::unexpected(system_error("无法检查 Linux cgroup 归属或挂载信息"));
     }
     std::optional<std::filesystem::path> v2_path;
     std::optional<std::filesystem::path> v1_path;
@@ -93,7 +93,7 @@ std::expected<void, Error> apply_cgroup_limits(SystemMemoryInfo& info) {
         }
     }
     if (membership.bad()) {
-        return std::unexpected(system_error("Cannot read Linux cgroup membership"));
+        return std::unexpected(system_error("无法读取 Linux cgroup 归属信息"));
     }
     while (std::getline(mounts, line)) {
         const auto separator = line.find(" - ");
@@ -111,7 +111,7 @@ std::expected<void, Error> apply_cgroup_limits(SystemMemoryInfo& info) {
         std::istringstream before(line.substr(0, separator));
         std::string mount_id, parent_id, device, root_text, mount_text;
         if (!(before >> mount_id >> parent_id >> device >> root_text >> mount_text)) {
-            return std::unexpected(system_error("Invalid Linux cgroup mount record"));
+            return std::unexpected(system_error("Linux cgroup 挂载记录无效"));
         }
         const auto root = std::filesystem::path(unescape_mount_path(root_text)).lexically_normal();
         const auto mount = std::filesystem::path(unescape_mount_path(mount_text)).lexically_normal();
@@ -133,24 +133,24 @@ std::expected<void, Error> apply_cgroup_limits(SystemMemoryInfo& info) {
             std::error_code existence_error;
             const bool exists = std::filesystem::exists(limit_path, existence_error);
             if (existence_error) {
-                return std::unexpected(system_error("Cannot inspect cgroup memory limit: " + existence_error.message()));
+                return std::unexpected(system_error("无法检查 cgroup 内存限制：" + existence_error.message()));
             }
             if (exists) {
                 std::ifstream limit_file(limit_path);
                 std::string limit_text;
                 if (!(limit_file >> limit_text)) {
-                    return std::unexpected(system_error("Cannot read cgroup memory limit"));
+                    return std::unexpected(system_error("无法读取 cgroup 内存限制"));
                 }
                 if (limit_text != "max") {
                     const auto limit = number(limit_text);
                     std::ifstream usage_file(usage_path);
                     std::string usage_text;
                     if (!limit || !(usage_file >> usage_text)) {
-                        return std::unexpected(system_error("Invalid cgroup memory limit/usage"));
+                        return std::unexpected(system_error("cgroup 内存限制或用量无效"));
                     }
                     const auto usage = number(usage_text);
                     if (!usage) {
-                        return std::unexpected(system_error("Invalid cgroup memory usage"));
+                        return std::unexpected(system_error("cgroup 内存用量无效"));
                     }
                     info.total_bytes = std::min(info.total_bytes, *limit);
                     info.available_bytes = std::min(info.available_bytes, *usage >= *limit ? 0 : *limit - *usage);
@@ -161,13 +161,13 @@ std::expected<void, Error> apply_cgroup_limits(SystemMemoryInfo& info) {
             }
             const auto parent = directory.parent_path();
             if (parent == directory || parent.empty()) {
-                return std::unexpected(system_error("Invalid cgroup ancestor path"));
+                return std::unexpected(system_error("cgroup 祖先路径无效"));
             }
             directory = parent;
         }
     }
     if (mounts.bad()) {
-        return std::unexpected(system_error("Cannot read Linux cgroup mount records"));
+        return std::unexpected(system_error("无法读取 Linux cgroup 挂载记录"));
     }
     return {};
 }
@@ -180,14 +180,14 @@ std::expected<SystemMemoryInfo, Error> NativeSystemMemoryProvider::query() const
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);
     if (!GlobalMemoryStatusEx(&status)) {
-        return std::unexpected(system_error("GlobalMemoryStatusEx failed: " +
+        return std::unexpected(system_error("获取系统物理内存信息失败：" +
             std::error_code(static_cast<int>(GetLastError()), std::system_category()).message()));
     }
     return SystemMemoryInfo{status.ullTotalPhys, status.ullAvailPhys};
 #else
     std::ifstream file("/proc/meminfo");
     if (!file) {
-        return std::unexpected(system_error("Cannot open /proc/meminfo"));
+        return std::unexpected(system_error("无法打开 /proc/meminfo"));
     }
     std::optional<std::uint64_t> total;
     std::optional<std::uint64_t> available;
@@ -201,12 +201,12 @@ std::expected<SystemMemoryInfo, Error> NativeSystemMemoryProvider::query() const
         }
         const auto parsed = number(value);
         if (!parsed || unit != "kB" || *parsed > std::numeric_limits<std::uint64_t>::max() / 1024) {
-            return std::unexpected(system_error("Invalid physical memory quantity"));
+            return std::unexpected(system_error("物理内存数值无效"));
         }
         (key == "MemTotal:" ? total : available) = *parsed * 1024;
     }
     if (file.bad() || !total || !available || *total == 0 || *available > *total) {
-        return std::unexpected(system_error("Missing/invalid MemTotal or MemAvailable"));
+        return std::unexpected(system_error("MemTotal 或 MemAvailable 缺失或无效"));
     }
     SystemMemoryInfo info{*total, *available};
     const auto limited = apply_cgroup_limits(info);

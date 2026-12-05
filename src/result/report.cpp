@@ -23,19 +23,19 @@ std::expected<void, Error> validate_result_row(
     const ResultTableDescriptor& table, const ResultRow& row) {
     if (table.columns.size() != row.values.size()) {
         return std::unexpected(Error{
-            ErrorCode::InvalidArgument, "Row cell count does not match table columns",
+            ErrorCode::InvalidArgument, "行单元格数量与表格列数不匹配",
             "result", std::nullopt, std::nullopt});
     }
     for (std::size_t index = 0; index < row.values.size(); ++index) {
         if (value_type(row.values[index]) != table.columns[index].type) {
             return std::unexpected(Error{
-                ErrorCode::InvalidArgument, "Row cell type does not match column: " + table.columns[index].id,
+                ErrorCode::InvalidArgument, "行单元格类型与列声明不匹配：" + table.columns[index].id,
                 "result", std::nullopt, std::nullopt});
         }
         if (const auto* number = std::get_if<double>(&row.values[index]);
             number != nullptr && !std::isfinite(*number)) {
             return std::unexpected(Error{
-                ErrorCode::InvalidArgument, "Non-finite row cell: " + table.columns[index].id,
+                ErrorCode::InvalidArgument, "表格单元格不是有限数值：" + table.columns[index].id,
                 "result", std::nullopt, std::nullopt});
         }
     }

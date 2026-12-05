@@ -60,7 +60,7 @@ std::expected<MemoryLease, Error> MemoryLease::reserve(
     std::shared_ptr<detail::MemoryAccount> account, std::uint64_t bytes) {
     const std::lock_guard lock(state->mutex);
     if (bytes > available(*state)) {
-        return std::unexpected(memory_error(ErrorCode::MemoryLimitExceeded, "Memory budget exceeded", account));
+        return std::unexpected(memory_error(ErrorCode::MemoryLimitExceeded, "超出内存预算", account));
     }
     MemoryLease lease;
     lease.state_ = std::move(state);
@@ -121,7 +121,7 @@ std::expected<MemoryManager, Error> MemoryManager::create(
         return std::unexpected(system.error());
     }
     if (!valid_system_info(*system)) {
-        return std::unexpected(memory_error(ErrorCode::InvalidConfiguration, "Invalid physical memory information"));
+        return std::unexpected(memory_error(ErrorCode::InvalidConfiguration, "物理内存信息无效"));
     }
     auto state = std::make_shared<detail::MemoryState>();
     state->provider = std::move(provider);
@@ -137,7 +137,7 @@ std::expected<MemoryLease, Error> MemoryManager::acquire(std::uint64_t bytes) {
 
 std::expected<AnalyzerMemoryContext, Error> MemoryManager::analyzer_context(std::string id) {
     if (id.empty()) {
-        return std::unexpected(memory_error(ErrorCode::InvalidArgument, "Analyzer memory ID must not be empty"));
+        return std::unexpected(memory_error(ErrorCode::InvalidArgument, "分析器内存账户标识不能为空"));
     }
     const std::lock_guard lock(state_->mutex);
     auto found = state_->accounts.find(id);
@@ -188,7 +188,7 @@ std::expected<void, Error> MemoryManager::refresh() {
         return std::unexpected(system.error());
     }
     if (!valid_system_info(*system)) {
-        return std::unexpected(memory_error(ErrorCode::InvalidConfiguration, "Invalid physical memory information"));
+        return std::unexpected(memory_error(ErrorCode::InvalidConfiguration, "物理内存信息无效"));
     }
     const std::lock_guard lock(state_->mutex);
     state_->system = *system;
@@ -216,14 +216,14 @@ const char* MemoryAllocationError::what() const noexcept { return error_.message
 TrackedMemoryResource::TrackedMemoryResource(MemoryManager& manager, std::pmr::memory_resource* upstream)
     : state_(manager.state_), upstream_(upstream) {
     if (upstream == nullptr) {
-        throw std::invalid_argument("Null upstream memory resource");
+        throw std::invalid_argument("上游内存资源为空");
     }
 }
 
 TrackedMemoryResource::TrackedMemoryResource(AnalyzerMemoryContext& context, std::pmr::memory_resource* upstream)
     : state_(context.state_), account_(context.account_), upstream_(upstream) {
     if (upstream == nullptr) {
-        throw std::invalid_argument("Null upstream memory resource");
+        throw std::invalid_argument("上游内存资源为空");
     }
 }
 
@@ -232,7 +232,7 @@ void* TrackedMemoryResource::do_allocate(std::size_t bytes, std::size_t alignmen
     const auto overhead = sizeof(AllocationHeader) + effective_alignment - 1;
     if (effective_alignment > std::numeric_limits<std::size_t>::max() - sizeof(AllocationHeader) + 1 ||
         bytes > std::numeric_limits<std::size_t>::max() - overhead) {
-        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "Allocation size overflow", account_));
+        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "内存分配大小溢出", account_));
     }
     const auto total = bytes + overhead;
     auto lease = MemoryLease::reserve(state_, account_, static_cast<std::uint64_t>(total));
@@ -243,13 +243,13 @@ void* TrackedMemoryResource::do_allocate(std::size_t bytes, std::size_t alignmen
     try {
         raw = upstream_->allocate(total, effective_alignment);
     } catch (const std::bad_alloc&) {
-        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "Physical allocation failed", account_));
+        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "实际内存分配失败", account_));
     }
     void* data = static_cast<std::byte*>(raw) + sizeof(AllocationHeader);
     auto space = total - sizeof(AllocationHeader);
     if (std::align(effective_alignment, bytes, data, space) == nullptr) {
         upstream_->deallocate(raw, total, effective_alignment);
-        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "Cannot align allocation", account_));
+        throw MemoryAllocationError(memory_error(ErrorCode::ResourceExhausted, "无法满足内存分配的对齐要求", account_));
     }
     auto* header = reinterpret_cast<AllocationHeader*>(static_cast<std::byte*>(data) - sizeof(AllocationHeader));
     std::construct_at(header, AllocationHeader{std::move(*lease), raw, total, effective_alignment});

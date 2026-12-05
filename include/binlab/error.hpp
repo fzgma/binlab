@@ -21,7 +21,10 @@ enum class ErrorCode {
     MemoryLimitExceeded,
     ResourceExhausted,
     AnalysisFailed,
-    UnsupportedOperation
+    UnsupportedOperation,
+    SerializationFailed,
+    WriteFailed,
+    StorageExhausted
 };
 
 enum class OffsetKind { RawSource, DecodedStream };

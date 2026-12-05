@@ -16,20 +16,20 @@ Error analyzer_error(ErrorCode code, std::string message, std::string id) {
 std::expected<void, Error> validate_analyzer_plan(
     const AnalyzerDescriptor& descriptor, const AnalyzerPlan& plan, const InputInfo& input) {
     if (descriptor.id.empty()) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "Empty analyzer ID", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "分析器标识为空", descriptor.id));
     }
     if (plan.execution_mode != AnalyzerExecutionMode::Inline &&
         plan.execution_mode != AnalyzerExecutionMode::WorkerPool) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "Invalid execution mode", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "执行模式无效", descriptor.id));
     }
     if (plan.required_passes == 0) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "Zero analysis passes", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "分析遍数不能为零", descriptor.id));
     }
     if (plan.required_passes != 1) {
-        return std::unexpected(analyzer_error(ErrorCode::UnsupportedOperation, "First release is single-pass", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::UnsupportedOperation, "首版仅支持单遍分析", descriptor.id));
     }
     if (descriptor.requirements.requires_known_decoded_size && !input.decoded_size) {
-        return std::unexpected(analyzer_error(ErrorCode::UnsupportedOperation, "Decoded input size is required", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::UnsupportedOperation, "此分析器要求已知的解码后输入大小", descriptor.id));
     }
     return {};
 }
@@ -50,13 +50,13 @@ void AnalyzerContext::report_diagnostic(Diagnostic diagnostic) {
 std::expected<void, Error> AnalyzerRegistry::add(AnalyzerDescriptor descriptor, AnalyzerFactory factory) {
     const std::lock_guard lock(mutex_);
     if (sealed_) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "Registry is sealed", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "分析器目录已封存", descriptor.id));
     }
     if (descriptor.id.empty() || !factory) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "Descriptor ID and factory are required", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "必须提供分析器描述标识和工厂", descriptor.id));
     }
     if (entries_.contains(descriptor.id)) {
-        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "Duplicate analyzer ID", descriptor.id));
+        return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "分析器标识重复", descriptor.id));
     }
     const auto id = descriptor.id;
     entries_.emplace(id, Entry{std::move(descriptor), std::move(factory)});
@@ -66,6 +66,11 @@ std::expected<void, Error> AnalyzerRegistry::add(AnalyzerDescriptor descriptor, 
 void AnalyzerRegistry::seal() {
     const std::lock_guard lock(mutex_);
     sealed_ = true;
+}
+
+bool AnalyzerRegistry::is_sealed() const {
+    const std::lock_guard lock(mutex_);
+    return sealed_;
 }
 
 std::vector<AnalyzerDescriptor> AnalyzerRegistry::descriptors() const {
@@ -90,17 +95,17 @@ std::expected<std::unique_ptr<Analyzer>, Error> AnalyzerRegistry::create(std::st
     {
         const std::lock_guard lock(mutex_);
         if (!sealed_) {
-            return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "Seal registry before instance creation", std::string(id)));
+            return std::unexpected(analyzer_error(ErrorCode::InvalidConfiguration, "创建分析器实例前必须封存目录", std::string(id)));
         }
         const auto found = entries_.find(id);
         if (found == entries_.end()) {
-            return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "Unknown analyzer ID", std::string(id)));
+            return std::unexpected(analyzer_error(ErrorCode::InvalidArgument, "未知分析器标识", std::string(id)));
         }
         factory = found->second.factory;
     }
     auto instance = factory(); // Never call user factory under a registry lock.
     if (instance && !*instance) {
-        return std::unexpected(analyzer_error(ErrorCode::InternalError, "Analyzer factory returned null", std::string(id)));
+        return std::unexpected(analyzer_error(ErrorCode::InternalError, "分析器工厂返回了空实例", std::string(id)));
     }
     return instance;
 }

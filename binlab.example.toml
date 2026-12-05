@@ -1,0 +1,18 @@
+# Copy beside the CLI as binlab.toml, or pass --config explicitly.
+default_mode = "simple"
+
+[runtime]
+memory_limit = "auto"
+
+[parameters.cmp]
+codecs = ["zlib", "zstd"]
+
+[feature_sets.custom]
+description = "Basic statistics plus exact n-gram"
+extends = "simple"
+analyses = ["ng"]
+exclude = ["chi"]
+
+[feature_sets.custom.parameters.ng]
+sizes = [2, 3, 4]
+top_k = 50

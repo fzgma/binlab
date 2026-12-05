@@ -66,7 +66,7 @@ Decoder::Decoder(InputFormat format, std::size_t chunk_size, const DataConsumer&
 
 std::expected<void, Error> Decoder::consume(std::span<const std::byte> bytes) {
     if (bytes.size() > std::numeric_limits<std::uint64_t>::max() - raw_offset_) {
-        return std::unexpected(input_error(ErrorCode::ReadFailed, "Raw stream offset overflow"));
+        return std::unexpected(input_error(ErrorCode::ReadFailed, "原始输入流偏移溢出"));
     }
     const auto begin = raw_offset_;
     raw_offset_ += static_cast<std::uint64_t>(bytes.size());
@@ -75,7 +75,7 @@ std::expected<void, Error> Decoder::consume(std::span<const std::byte> bytes) {
             return {};
         }
         if (bytes.size() > std::numeric_limits<std::uint64_t>::max() - decoded_offset_) {
-            return std::unexpected(input_error(ErrorCode::ReadFailed, "Decoded stream offset overflow"));
+            return std::unexpected(input_error(ErrorCode::ReadFailed, "解码后流偏移溢出"));
         }
         const auto result = consumer_(DataEvent{bytes, decoded_offset_, {begin, raw_offset_}});
         if (!result) {
@@ -102,7 +102,7 @@ std::expected<void, Error> Decoder::consume(std::span<const std::byte> bytes) {
 std::expected<void, Error> Decoder::consume_hex(unsigned char value, std::uint64_t offset) {
     const auto digit = hex_digit(value);
     if (!digit) {
-        return std::unexpected(decode_error("Invalid Hex character", offset));
+        return std::unexpected(decode_error("存在非法十六进制字符", offset));
     }
     if (pending_size_ == 0) {
         pending_[0] = *digit;
@@ -117,15 +117,15 @@ std::expected<void, Error> Decoder::consume_hex(unsigned char value, std::uint64
 
 std::expected<void, Error> Decoder::consume_base64(unsigned char value, std::uint64_t offset) {
     if (padded_) {
-        return std::unexpected(decode_error("Data after Base64 padding", offset));
+        return std::unexpected(decode_error("Base64 填充结束后存在多余数据", offset));
     }
     const auto digit = base64_digit(value);
     if (!digit) {
-        return std::unexpected(decode_error("Invalid Base64 character", offset));
+        return std::unexpected(decode_error("存在非法 Base64 字符", offset));
     }
     if ((*digit == 64 && pending_size_ < 2) ||
         (*digit != 64 && pending_size_ == 3 && pending_[2] == 64)) {
-        return std::unexpected(decode_error("Invalid Base64 padding position", offset));
+        return std::unexpected(decode_error("Base64 填充位置不合法", offset));
     }
     pending_[pending_size_] = *digit;
     positions_[pending_size_] = offset;
@@ -136,10 +136,10 @@ std::expected<void, Error> Decoder::consume_base64(unsigned char value, std::uin
     // Strict canonical padding: unused bits must be zero. No padding repair,
     // URL-safe alphabet, token extraction or skipping invalid characters.
     if (pending_[2] == 64 && (pending_[1] & 15U) != 0) {
-        return std::unexpected(decode_error("Non-zero Base64 padding bits", positions_[1]));
+        return std::unexpected(decode_error("Base64 填充位必须为零", positions_[1]));
     }
     if (pending_[2] != 64 && pending_[3] == 64 && (pending_[2] & 3U) != 0) {
-        return std::unexpected(decode_error("Non-zero Base64 padding bits", positions_[2]));
+        return std::unexpected(decode_error("Base64 填充位必须为零", positions_[2]));
     }
     std::array<std::byte, 3> decoded{};
     decoded[0] = std::byte{static_cast<unsigned char>((pending_[0] << 2) | (pending_[1] >> 4))};
@@ -180,7 +180,7 @@ std::expected<void, Error> Decoder::flush() {
         return {};
     }
     if (output_.size() > std::numeric_limits<std::uint64_t>::max() - decoded_offset_) {
-        return std::unexpected(input_error(ErrorCode::ReadFailed, "Decoded stream offset overflow"));
+        return std::unexpected(input_error(ErrorCode::ReadFailed, "解码后流偏移溢出"));
     }
     const auto result = consumer_(DataEvent{output_, decoded_offset_, output_range_});
     if (!result) {
@@ -194,7 +194,7 @@ std::expected<void, Error> Decoder::flush() {
 std::expected<void, Error> Decoder::finish() {
     if (pending_size_ != 0) {
         return std::unexpected(decode_error(
-            format_ == InputFormat::Hex ? "Incomplete Hex byte at EOF" : "Incomplete Base64 unit at EOF",
+            format_ == InputFormat::Hex ? "输入结束时存在不完整的十六进制字节" : "输入结束时存在不完整的 Base64 编码单元",
             raw_offset_));
     }
     return flush();

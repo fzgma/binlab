@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,6 +16,9 @@ enum class InputFormat { Binary, Hex, Base64 };
 struct SourceInfo {
     std::string name; // Display label, not necessarily a filesystem path.
     std::optional<std::uint64_t> size_bytes; // Raw size; nullopt means unknown.
+    // File sources expose a resolved identity so output cannot replace input.
+    // Custom sources wrapping files should supply this too; name is only a label.
+    std::optional<std::filesystem::path> file_path{};
 };
 
 // Half-open raw source byte range [begin, end), at chunk granularity.

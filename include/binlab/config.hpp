@@ -12,7 +12,7 @@
 namespace binlab {
 
 // Parser-neutral, owning recursive value. No null or TOML date/time alternatives.
-// Future TOML parsing must reject native date/time values with
+// Configuration rejects native TOML date/time values with
 // InvalidConfiguration and identify the key/type. Quoted text stays a string.
 // Construction is explicit and exact: use int64_t for integer literals and
 // double for floating point. This prevents accidental bool/numeric conversions.

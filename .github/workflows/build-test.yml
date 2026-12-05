@@ -1,0 +1,212 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-build:
+    name: manylinux 2.28 / GCC 15 / x86-64
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Environment refresh key
+        id: environment
+        run: echo "refresh=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - name: Prepare CI toolchain and dependencies
+        uses: docker/build-push-action@v7
+        with:
+          context: .github
+          file: .github/docker/build.Dockerfile
+          platforms: linux/amd64
+          pull: true
+          load: true
+          push: false
+          tags: binlab-manylinux:local
+          build-args: ENVIRONMENT_REFRESH=${{ steps.environment.outputs.refresh }}
+          cache-from: type=gha,scope=binlab-manylinux-v1
+          cache-to: type=gha,scope=binlab-manylinux-v1,mode=min
+      - name: Build and test Debug and Release, audit and package Release
+        run: |
+          docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
+            --env GITHUB_SHA binlab-manylinux:local bash .github/scripts/build-linux.sh
+      - name: Upload portable runtime tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: binlab-linux-x86_64-tests
+          path: build/binlab-linux-x86_64-tests.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Linux executable and license records
+        uses: actions/upload-artifact@v7
+        with:
+          name: binlab-linux-x86_64
+          path: |
+            build/linux-package/bin/binlab
+            build/linux-package/licenses/
+            build/linux-package/build-info.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve build and test logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-linux-build
+          path: |
+            build/linux-*/results.xml
+            build/linux-*/Testing/
+            build/linux-*/CMakeFiles/CMakeConfigureLog.yaml
+            build/linux-*/binlab-dependencies.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-test:
+    name: Same binaries / ${{ matrix.name }}
+    needs: linux-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: almalinux-8
+            image: almalinux:8
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+          - name: debian-13
+            image: debian:13-slim
+    env:
+      BINLAB_RUNTIME_NAME: ${{ matrix.name }}
+      BINLAB_RUNTIME_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: binlab-linux-x86_64-tests
+          path: build
+      - name: Prepare runtime tools (no project or dependency compilation)
+        run: |
+          docker build --pull --file .github/docker/test.Dockerfile \
+            --build-arg "BASE_IMAGE=$BINLAB_RUNTIME_IMAGE" --tag binlab-runtime:local .github
+      - name: Verify checksums and run the same test executables
+        run: |
+          docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
+            binlab-runtime:local bash .github/scripts/test-linux.sh "$BINLAB_RUNTIME_NAME"
+      - name: Preserve runtime logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            build/runtime-*/ctest/results.xml
+            build/runtime-*/ctest/Testing/
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows:
+    name: Windows / MSVC / x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Select existing vcpkg and binary cache
+        id: environment
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not (Test-Path -LiteralPath "$root/vcpkg.exe")) { throw 'Runner vcpkg is unavailable' }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/vcpkg-binary-cache" -Force | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$env:RUNNER_TEMP/vcpkg-binary-cache,readwrite" >> $env:GITHUB_ENV
+          $revision = git -C $root rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+          "toolset=$env:VCToolsVersion" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: binlab-vcpkg-${{ runner.os }}-${{ steps.environment.outputs.toolset }}-${{ steps.environment.outputs.revision }}-${{ hashFiles('vcpkg.json') }}
+      - name: Prepare manifest dependencies before invoking CMake
+        run: |
+          & "$env:VCPKG_ROOT/vcpkg.exe" version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static --x-feature=tests `
+            "--x-install-root=$env:GITHUB_WORKSPACE/vcpkg_installed"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure with automatic dependency installation disabled
+        id: configure
+        run: cmake --preset msvc-vcpkg
+      - name: Build Debug
+        id: build-debug
+        run: cmake --build --preset msvc-debug --parallel 2 -- -k 0
+      - name: Test Debug
+        if: ${{ !cancelled() && steps.build-debug.outcome == 'success' }}
+        run: ctest --preset msvc-debug --output-junit "$env:GITHUB_WORKSPACE/build/msvc-vcpkg/results-Debug.xml"
+      - name: Build Release
+        id: build-release
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset msvc-release --parallel 2 -- -k 0
+      - name: Test Release
+        if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
+        run: ctest --preset msvc-release --output-junit "$env:GITHUB_WORKSPACE/build/msvc-vcpkg/results-Release.xml"
+      - name: Check standalone Release and collect licenses
+        if: ${{ success() }}
+        run: |
+          New-Item -ItemType Directory -Path build/windows-package/licenses -Force | Out-Null
+          Copy-Item build/msvc-vcpkg/Release/binlab.exe build/windows-package/binlab.exe
+          Copy-Item LICENSE build/windows-package/licenses/BinLab-LICENSE
+          Copy-Item legal/GPL-3.0.txt build/windows-package/licenses/BinLab-GPL-3.0.txt
+          Get-ChildItem vcpkg_installed/x64-windows-static/share -Filter copyright -Recurse -File | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination "build/windows-package/licenses/$($_.Directory.Name)-copyright"
+          }
+          $env:VCToolsVersion | Set-Content build/windows-package/toolset.txt
+          git -C "$env:VCPKG_ROOT" rev-parse HEAD | Set-Content build/windows-package/vcpkg-revision.txt
+          Copy-Item build/msvc-vcpkg/binlab-dependencies.txt build/windows-package/
+          Copy-Item vcpkg_installed/vcpkg/status build/windows-package/vcpkg-status.txt
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          & ./build/windows-package/binlab.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: binlab-windows-x86_64
+          path: build/windows-package/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve Windows logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-windows
+          path: |
+            build/msvc-vcpkg/results-*.xml
+            build/msvc-vcpkg/Testing/
+            build/msvc-vcpkg/CMakeFiles/CMakeConfigureLog.yaml
+            build/msvc-vcpkg/binlab-dependencies.txt
+            vcpkg_installed/vcpkg/issue_body.md
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,106 +1,164 @@
 # BinLab
 
-BinLab 是面向大型二进制输入的 C++23 分析工具与核心库。当前完成基础类型、输入链路、内存管理和 Analyzer 基础协议，尚未实现任务调度或产品分析算法。
+> 面向二进制数据的跨平台 C++23 分析工具与核心库。
 
-本轮在 Windows / GCC 16.2.0 的 Debug、Release 下构建成功，无编译器警告；第二至第四阶段 CTest 均为 12/12 通过。按本轮范围未重跑第一阶段用例，完整记录见[阶段验证报告](docs/phases-2-4-validation.md)。
+BinLab 支持**字节频数、熵、卡方检验、自相关、互信息、N-gram、重复块检测和压缩比分析**，提供中文文本报告、JSON 导出、TOML 配置和公共 C++ API。分析过程只读输入，不修改原始文件。
 
-架构基线：[BinLab 架构规范 v0.1](docs/BinLab_v0.1.md)。实现范围和暂定设计见[第一阶段开发记录](docs/phase-1-foundation.md)。原始输入文件不会被修改。
+面向 Windows 和 Linux，提供命令行程序 `binlab` 与静态库 `BinLab::Core`。
 
-后续已确认语义见[补充决定](docs/confirmed-decisions.md)；当前输入接口、平台取消限制和待验证项见[第二阶段开发记录](docs/phase-2-input.md)。原始架构规范保持不变，`1.py` 算法移植已暂缓。
+## 1. 功能
 
-内部模块设计见[第三阶段：内存管理](docs/phase-3-memory.md)和[第四阶段：Analyzer 基础](docs/phase-4-analyzer.md)。MemoryManager、Analyzer、Registry、Writer 协议均位于私有 src 路径，不导出外部插件接口。
+- **三种输入编码**：Binary、Hex、Base64，支持文件、标准输入及 Core 内存源。
+- **九种内置分析器**：可单独选择，也可通过 Feature Set 组合运行。
+- **可读报告**：中文摘要、分组表格、数字与单位格式化；`--detail` 展开全部已生成结果。
+- **JSON 导出**：使用稳定字段和指标 ID，便于脚本处理。
+- **配置与参数覆盖**：TOML、单层集合继承、排除成员和命令行逐参数覆盖。
+- **流式处理与资源预算**：有界队列、任务内存记账、协作取消，结果通过磁盘分段保存。
+- **输出保护**：文件导出采用同目录临时文件和原子替换，拒绝覆盖原输入。
+- **C++ 集成**：支持源码子目录集成及安装后的 CMake package。
 
-## 构建与测试
+## 2. 快速开始
 
-需要 CMake 3.25+、Ninja，以及具有 C++23 `std::expected` 支持的编译器和标准库。无需下载第三方依赖。第一阶段曾在 Windows / MSYS2 UCRT64 GCC 16.2.0（libstdc++）、Ninja 1.13.2、CMake 4.3.1 验证。确保 `g++`、`ninja`、`cmake`、`ctest` 及工具链运行时 DLL 位于 PATH 中。
+先按[构建指南](docs/build.md)准备依赖并构建程序。以下示例假定程序位于当前目录。
 
-在项目根目录执行（PowerShell 或 Linux shell）：
-
-```sh
-cmake --preset gcc-debug
-cmake --build --preset gcc-debug --parallel 4
-ctest --preset gcc-debug
-
-cmake --preset gcc-release
-cmake --build --preset gcc-release --parallel 4
-ctest --preset gcc-release
-```
-
-Windows 运行基础入口：
+### Windows
 
 ```powershell
-.\build\gcc-debug\binlab.exe
+# 基础统计，直接显示中文报告
+.\binlab.exe analyze sample.bin
+
+# 全部分析器，详细文本写入文件
+.\binlab.exe analyze sample.bin -m full --detail -o report.txt
+
+# 导出 JSON
+.\binlab.exe analyze sample.bin -m full --result-format json -o report.json
+
+.\binlab.exe analyze --help
 ```
 
-Linux 对应入口为 `./build/gcc-debug/binlab`。程序仅输出 `BinLab 0.1.0`，未实现 CLI 参数或分析命令。Linux 配置路径已兼容，但尚未在 Linux 实机验证。
+### Linux
 
-也可不用预设，手动指定编译器与配置：
-
-```sh
-cmake -S . -B build/custom -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-cmake --build build/custom --parallel 4
-ctest --test-dir build/custom --output-on-failure
+```bash
+./binlab analyze sample.bin
+./binlab analyze sample.bin -m full --detail -o report.txt
+./binlab analyze sample.bin -m full --result-format json -o report.json
+./binlab analyze --help
 ```
 
-`BUILD_TESTING=OFF` 仅构建库和 CLI。Debug、Release、RelWithDebInfo、MinSizeRel 使用 CMake 标准配置；多配置生成器通过 `--config` 和 `ctest -C` 选择配置。未默认启用警告即错误，不关闭编译器警告，不启用编译器语言扩展。
+本地构建依赖所用系统与工具链。Linux CI 产物目标为 x86-64、glibc 2.28+；Alpine/musl 不在该产物的兼容范围内，详见 [CI 说明](docs/ci.md)。
 
-测试包含基础类型检查和 CLI 入口检查；每个公共头文件还会作为独立翻译单元在默认构建中编译。测试检查不依赖 `assert`，Release 下同样有效。没有添加 C++23 标准库能力冒烟测试。
+## 3. 常用命令
 
-仅运行第二至第四阶段用例：
+| 命令 | 用途 |
+| --- | --- |
+| `binlab analyze <输入>` | 分析文件；输入为 `-` 时读取 stdin |
+| `binlab analyzers list` | 列出内置分析器 |
+| `binlab analyzers info <id>` | 查看分析器和参数范围 |
+| `binlab config validate <配置>` | 验证 TOML 配置 |
+| `binlab version` | 查看版本 |
+| `binlab --help` | 查看帮助 |
 
-```sh
-ctest --preset gcc-debug -L phases_2_4
-ctest --preset gcc-release -L phases_2_4
+不指定子命令时显示版本。分析默认使用 `simple` 集合、Text 格式并写 stdout；`-o/--output` 指定文件，`-o -` 指定 stdout。
+
+### 选择分析器与配置
+
+| ID | 分析内容 |
+| --- | --- |
+| `freq` | 字节频数和频率 |
+| `ent` | 香农熵 |
+| `men` | 最小熵和最高频字节 |
+| `chi` | 相对均匀分布的卡方检验 |
+| `ac` | 指定滞后量的自相关 |
+| `mi` | 指定滞后量的互信息 |
+| `ng` | 精确 N-gram 计数与高频序列 |
+| `rbd` | 对齐完整块的重复检测 |
+| `cmp` | zlib / Zstandard 流式压缩比 |
+
+`simple` 包含 `freq,ent,men,chi`，`full` 包含全部九项。`--mode` 与 `--analyze` 同时指定时合并去重，保持首次出现顺序。
+
+```powershell
+binlab analyze sample.bin -a ent,ng --set 'ng.top_k=20'
+binlab analyze sample.bin -m simple -a ng --set 'ng.sizes=[2,4,8]'
+binlab analyze sample.bin -c custom.toml -m custom --memory-limit 4GiB --workers 4
+binlab config validate binlab.example.toml
 ```
 
-阶段测试覆盖输入/解码、stdin、取消、内存/PMR、Analyzer 工厂和手动联调；普通 `ctest --preset` 命令还会包含已有第一阶段用例。
+未指定 `--config` 时，CLI 查找可执行文件旁的 `binlab.toml`；文件不存在则使用内置配置，存在但无效则报错。完整规则见 [TOML 配置指南](docs/config.md)，配置示例见 [binlab.example.toml](binlab.example.toml)。
 
-## C++ 集成
+### 输入编码与管道
 
-当前通过源码子目录集成，尚未提供安装包或 `find_package` 导出：
+```powershell
+binlab analyze sample.hex --input-format hex -a ent,freq
+binlab analyze sample.b64 --input-format base64 --result-format json
+```
+
+```bash
+cat sample.b64 | ./binlab analyze - --input-format base64
+```
+
+Binary 保留所有字节，包括换行。Hex/Base64 只忽略 ASCII 空格、Tab、CR、LF，严格检查非法字符和残缺编码；不从混合文本中提取 Base64。空输入或合法解码后为空均报错。
+
+### 文本报告与详细模式
+
+默认 Text 显示概况、统计摘要和表格预览：频数按出现次数显示前 16 项；N-gram 和重复块按大小分组，每组最多 20 项；其他表格最多 20 项。省略行或缩略长内容时明确提示。
+
+`--detail` 显示全部已生成行、有效参数、已处理范围和说明诊断，长内容完整换行，列较多时逐条显示字段。频数表按字节值顺序展示全部 256 项。
+
+**详细模式不改变分析参数。** 例如 `ng.top_k=200` 仍只生成每组最多 200 项；需要更多结果时显式提高 `top_k`。`--detail` 不影响 JSON，JSON 始终保留完整的已生成结果。脚本应读取 JSON，避免解析面向人的文本排版。
+
+报告和帮助使用 UTF-8 简体中文，命令、参数、稳定 ID 和技术格式值保持原样。进度、诊断和错误写 stderr；仅 stderr 连接交互终端时刷新进度，`--quiet` 可关闭进度。
+
+### 取消与退出码
+
+Ctrl+C 请求协作取消，等待工作线程退出并清理临时结果；Windows Ctrl+Break 使用同一路径。分析失败或取消不生成最终文件。stdout 在完整文档准备后开始发布，已经写出的字节无法撤回。
+
+| 退出码 | 含义 |
+| ---: | --- |
+| 0 | 全部成功 |
+| 1 | 存在失败或部分成功的分析器 |
+| 2 | 参数或配置错误 |
+| 3 | 输入读取、空输入或解码失败 |
+| 4 | 结果存储、写入或导出失败 |
+| 5 | 内部或基础设施失败 |
+| 130 | 用户取消 |
+
+## 4. 从源码构建与 C++ 集成
+
+要求 **CMake 3.25+、Ninja、C++23 编译器**。
+
+以已准备好依赖的 MSYS2 UCRT64 为例：
+
+```bash
+cmake --preset msys2-ucrt64-release
+cmake --build --preset msys2-ucrt64-release --parallel 4
+ctest --preset msys2-ucrt64-release
+```
+
+其他平台、依赖准备和安装方式见[构建指南](docs/build.md)。安装后可在 CMake 中使用：
 
 ```cmake
-add_subdirectory(path/to/binlab)
+find_package(BinLab CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE BinLab::Core)
 ```
 
-```cpp
-#include <binlab/binlab.hpp>
+公共入口为 `<binlab/binlab.hpp>`。Core 提供 `BinLab` 配置门面、`AnalysisTask` 同步/异步任务、取消、快照和完成后导出；完整用法见 [API 示例](examples/analyze.cpp)。不承诺跨编译器或跨标准库版本的二进制 ABI 兼容。
 
-binlab::ConfigValue parameters{
-    binlab::ConfigValue::Table{
-        {"enabled", binlab::ConfigValue{true}},
-        {"window", binlab::ConfigValue{std::int64_t{256}}}
-    }
-};
-```
+## 5. 使用边界
 
-公共接口位于 `include/binlab/`；内部源码位于 `src/`，内部包含路径不会传播给调用方。核心库为静态库 `binlab_core`，别名为 `BinLab::Core`。调用方应使用兼容的编译器和标准库；不承诺跨工具链二进制 ABI 兼容。
+- 首版单遍读取，不支持网络来源、seek/reopen 或逐字节 SourceMap。
+- 内存预算覆盖受控工作内存，不是进程 RSS 硬上限。N-gram 和重复块精确统计可能随不同键数量增长；额度不足时明确失败，不自动改用近似算法。
+- 重复块检测以输入起点对齐，不是滑动窗口扫描；尾部不足一块的字节单独统计。
+- 卡方检验在期望频数小于 5 时省略渐近 p 值并给出诊断。统计结果不能单独证明数据随机或密码学安全。
+- 输出可能覆盖已有目标文件，但拒绝覆盖原输入；文件原子替换不等于断电持久性保证。
+- Core 内部 Registry 和 Analyzer 协议不作为外部插件接口提供。JSON 文档带版本号，尚未冻结为长期公共 Schema。
 
-## 输入链路 API
+## 6. 文档
 
-下面是同步文件读取的调用方式，不缓存完整输入：
+- [项目架构](docs/architecture.md)
+- [构建指南](docs/build.md)
+- [TOML 配置指南](docs/config.md)
+- [CI 说明](docs/ci.md)
 
-```cpp
-#include <binlab/binlab.hpp>
-#include <utility>
+## 7. 开源协议
 
-int main() {
-    auto source = binlab::FileSource::open("sample.hex");
-    if (!source) {
-        return 1;
-    }
-    binlab::InputReader reader{std::move(*source), binlab::InputFormat::Hex};
-    const auto result = reader.read([](const binlab::DataEvent& event)
-        -> std::expected<void, binlab::Error> {
-        // Process event.bytes now; copy it if it must outlive this callback.
-        static_cast<void>(event);
-        return {};
-    });
-    return result ? 0 : 1;
-}
-```
-
-InputReader 独占输入源、单次使用、同步交付借用数据块；可从另一线程调用 cancel()，但不能并发调用 read() 或在读取期间析构。空输入与合法解码后为空返回 EmptyInput；Hex/Base64 严格处理非法字符和残缺编码，不进行混合文本提取或 Padding 修补。首版单遍，不支持网络、seek/reopen 或逐字节 SourceMap。
-
-构造时还可传入第四个参数 `std::pmr::memory_resource*`，用于输入及解码输出缓冲。默认使用标准 PMR Resource，内部 Engine 后续可注入受任务预算管理的 Resource；调用方必须保证 Resource 的生命周期覆盖 read()。
+[GNU Lesser General Public License v3.0](LICENSE)，相关 GPL 条款文本见 [legal/GPL-3.0.txt](legal/GPL-3.0.txt)。

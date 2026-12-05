@@ -27,7 +27,7 @@ Error open_error(const std::error_code& error) {
     } else if (error == std::errc::permission_denied || error == std::errc::operation_not_permitted) {
         code = ErrorCode::FileAccessDenied;
     }
-    return detail::input_error(code, "Cannot open input file: " + error.message());
+    return detail::input_error(code, "无法打开输入文件：" + error.message());
 }
 
 } // namespace
@@ -49,10 +49,10 @@ std::expected<std::unique_ptr<FileSource>, Error> FileSource::open(const std::fi
         return std::unexpected(open_error(status_error));
     }
     if (!std::filesystem::exists(status)) {
-        return std::unexpected(detail::input_error(ErrorCode::FileNotFound, "Input file not found"));
+        return std::unexpected(detail::input_error(ErrorCode::FileNotFound, "输入文件不存在"));
     }
     if (!std::filesystem::is_regular_file(status)) {
-        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "Input is not a regular file"));
+        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "输入路径不是普通文件"));
     }
 
     errno = 0;
@@ -66,6 +66,9 @@ std::expected<std::unique_ptr<FileSource>, Error> FileSource::open(const std::fi
     }
     auto impl = std::make_unique<Impl>();
     impl->file = std::move(file);
+    std::error_code identity_error;
+    impl->info.file_path = std::filesystem::canonical(path, identity_error);
+    if (identity_error) { return std::unexpected(open_error(identity_error)); }
     const auto utf8_name = path.u8string();
     impl->info.name.assign(reinterpret_cast<const char*>(utf8_name.data()), utf8_name.size());
     std::error_code size_error;
@@ -81,7 +84,7 @@ std::expected<ReadResult, Error> FileSource::read(std::span<std::byte> buffer) {
         return std::unexpected(detail::cancelled_error());
     }
     if (buffer.empty()) {
-        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "Empty read buffer"));
+        return std::unexpected(detail::input_error(ErrorCode::InvalidArgument, "读取缓冲区为空"));
     }
     if (impl_->eof) {
         return ReadResult{0, true};
@@ -94,7 +97,7 @@ std::expected<ReadResult, Error> FileSource::read(std::span<std::byte> buffer) {
     }
     if (std::ferror(impl_->file.get()) != 0) {
         return std::unexpected(detail::input_error(ErrorCode::ReadFailed,
-            "File read failed: " + std::error_code(read_errno, std::generic_category()).message()));
+            "读取文件失败：" + std::error_code(read_errno, std::generic_category()).message()));
     }
     impl_->eof = std::feof(impl_->file.get()) != 0;
     return ReadResult{count, impl_->eof};

@@ -14,7 +14,7 @@ inline Error input_error(ErrorCode code, std::string message,
 }
 
 inline Error cancelled_error() {
-    return input_error(ErrorCode::Cancelled, "Input cancelled");
+    return input_error(ErrorCode::Cancelled, "输入已取消");
 }
 
 } // namespace binlab::detail
